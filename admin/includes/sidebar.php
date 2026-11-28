@@ -5,6 +5,7 @@ if (file_exists(__DIR__ . '/../../includes/seller_functions.php')) {
 }
 require_once __DIR__ . '/../../includes/functions.php';
 require_once __DIR__ . '/../../includes/footer_pages.php';
+require_once __DIR__ . '/../../includes/seller_application.php';
 if (isset($pdo) && $pdo instanceof PDO) {
     ensureFooterPagesSchema($pdo);
 }
@@ -159,6 +160,26 @@ if (isset($pdo) && $pdo instanceof PDO) {
             <?php endif; ?>
             
             <!-- Seller Management Section -->
+            <?php if (canAccess('view_sellers')): ?>
+            <li class="everythingb2c-nav-item">
+                <a class="everythingb2c-nav-link <?php echo basename($_SERVER['PHP_SELF']) == 'seller_applications.php' ? 'active' : ''; ?>" href="seller_applications.php">
+                    <i class="fas fa-file-signature everythingb2c-nav-icon"></i> Seller Applications
+                    <?php
+                    try {
+                        if (isset($pdo) && ensureSellerApplicationsSchema($pdo)) {
+                            $pendingApplications = (int)$pdo->query("SELECT COUNT(*) FROM seller_registration_applications WHERE status = 'pending'")->fetchColumn();
+                            if ($pendingApplications > 0) {
+                                echo "<span class='badge badge-danger' style='margin-left: 10px; background: #dc3545; color: white; padding: 2px 6px; border-radius: 10px; font-size: 11px;'>{$pendingApplications}</span>";
+                            }
+                        }
+                    } catch (Throwable $e) {
+                        // The registration table may not be available yet.
+                    }
+                    ?>
+                </a>
+            </li>
+            <?php endif; ?>
+
             <?php if (canAccess('view_sellers')): ?>
             <li class="everythingb2c-nav-item">
                 <a class="everythingb2c-nav-link <?php echo basename($_SERVER['PHP_SELF']) == 'manage_sellers.php' ? 'active' : ''; ?>" href="manage_sellers.php">

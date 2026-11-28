@@ -5,13 +5,14 @@ require_once 'includes/functions.php';
 $token = isset($_GET['token']) ? $_GET['token'] : '';
 $error = '';
 $user_id = null;
+$loginRedirect = 'login.php';
 
 if (empty($token)) {
     $error = 'Invalid or missing reset token.';
 } else {
     try {
         global $pdo;
-        $stmt = $pdo->prepare("SELECT id FROM users WHERE reset_token = ? AND reset_token_expiry > NOW() AND is_active = 1");
+        $stmt = $pdo->prepare("SELECT id, user_role FROM users WHERE reset_token = ? AND reset_token_expiry > NOW() AND is_active = 1");
         $stmt->execute([$token]);
         $user = $stmt->fetch(PDO::FETCH_ASSOC);
         
@@ -19,6 +20,9 @@ if (empty($token)) {
             $error = 'The reset link is invalid or has expired.';
         } else {
             $user_id = $user['id'];
+            if (($user['user_role'] ?? '') === 'seller') {
+                $loginRedirect = 'seller/login.php';
+            }
         }
     } catch (Exception $e) {
         $error = 'A database error occurred.';
@@ -147,7 +151,7 @@ document.addEventListener('DOMContentLoaded', function() {
                     messageDiv.innerHTML = `<div class="alert alert-success">${data.message}</div>`;
                     resetForm.style.display = 'none';
                     setTimeout(() => {
-                        window.location.href = 'login.php';
+                        window.location.href = <?php echo json_encode($loginRedirect); ?>;
                     }, 3000);
                 } else {
                     messageDiv.innerHTML = `<div class="alert alert-danger">${data.message}</div>`;

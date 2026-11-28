@@ -6,8 +6,7 @@ $databaseConfig = $isLocal ? [
     'host' => 'localhost',
     'user' => 'root',
     'pass' => '',
-    // Recovered from the September 23 local data copy; original database retained.
-    'name' => 'everythingb2c_recovered_20260923',
+    'name' => 'everythingb2c',
 ] : [
     'host' => 'localhost',
     'user' => 'u728317772_everythingb2c',
