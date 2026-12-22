@@ -167,10 +167,25 @@ $html .= '<table class="items-table"><thead><tr>
 $sr = 1;
 foreach ($items as $item) {
     $image = $pdfImageSrc($item['product_image']);
+    $attributeLines = [];
+    $selectedAttributes = json_decode($item['selected_attributes'] ?? '[]', true);
+    if (is_array($selectedAttributes)) {
+        foreach ($selectedAttributes as $attribute) {
+            $name = trim((string)($attribute['attribute_name'] ?? ''));
+            $value = trim((string)($attribute['value'] ?? ''));
+            if ($name !== '' && $value !== '') {
+                $attributeLines[] = htmlspecialchars($name . ': ' . $value);
+            }
+        }
+    }
+    $productName = htmlspecialchars($item['product_name']);
+    if ($attributeLines) {
+        $productName .= '<br><b>(' . implode(', ', $attributeLines) . ')</b>';
+    }
     $html .= '<tr>';
     $html .= '<td class="text-center">' . $sr . '</td>';
     $html .= '<td class="text-center">' . ($image ? '<img src="' . $image . '" class="photo">' : '') . '</td>';
-    $html .= '<td>' . htmlspecialchars($item['product_name']) . '</td>';
+    $html .= '<td>' . $productName . '</td>';
     $html .= '<td class="text-center">' . htmlspecialchars($item['hsn'] ?: '-') . '</td>';
     $html .= '<td class="text-center">' . htmlspecialchars($item['unit'] ?: 'No.') . '</td>';
     $html .= '<td class="text-right">' . $fmt($item['item_price']) . '</td>';

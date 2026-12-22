@@ -47,7 +47,10 @@ function ensureManualInvoiceSchema(PDO $pdo) {
                 id INT PRIMARY KEY AUTO_INCREMENT,
                 invoice_id INT NOT NULL,
                 product_id INT NULL,
+                item_type VARCHAR(20) NOT NULL DEFAULT 'product',
+                variation_id INT NULL,
                 product_name VARCHAR(255) NOT NULL,
+                selected_attributes TEXT NULL,
                 product_image VARCHAR(255),
                 hsn VARCHAR(40),
                 unit VARCHAR(30) DEFAULT 'No.',
@@ -73,6 +76,16 @@ function ensureManualInvoiceSchema(PDO $pdo) {
                 if (!$check->fetch(PDO::FETCH_ASSOC)) {
                     $pdo->exec("ALTER TABLE `$table` ADD COLUMN `$column` $definition");
                 }
+            }
+        }
+        foreach ([
+            'item_type' => "VARCHAR(20) NOT NULL DEFAULT 'product'",
+            'variation_id' => 'INT NULL',
+            'selected_attributes' => 'TEXT NULL',
+        ] as $column => $definition) {
+            $check = $pdo->query("SHOW COLUMNS FROM manual_invoice_items LIKE '$column'");
+            if (!$check->fetch(PDO::FETCH_ASSOC)) {
+                $pdo->exec("ALTER TABLE manual_invoice_items ADD COLUMN `$column` $definition");
             }
         }
         ensureManualInvoicePermission($pdo);

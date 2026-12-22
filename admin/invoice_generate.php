@@ -78,15 +78,18 @@ function restoreManualInvoiceStock(PDO $pdo, $invoiceId) {
         return;
     }
 
-    $stmt = $pdo->prepare("SELECT product_id, quantity FROM manual_invoice_items WHERE invoice_id = ?");
+    $stmt = $pdo->prepare("SELECT product_id, variation_id, quantity FROM manual_invoice_items WHERE invoice_id = ?");
     $stmt->execute([(int)$invoiceId]);
     $items = $stmt->fetchAll(PDO::FETCH_ASSOC);
 
     $update = $pdo->prepare("UPDATE products SET stock_quantity = stock_quantity + ? WHERE id = ?");
+    $updateVariation = $pdo->prepare("UPDATE product_variations SET stock_quantity = stock_quantity + ? WHERE id = ?");
     foreach ($items as $item) {
         $productId = (int)($item['product_id'] ?? 0);
         $quantity = (int)round((float)($item['quantity'] ?? 0));
-        if ($productId > 0 && $quantity > 0) {
+        if (!empty($item['variation_id']) && $quantity > 0) {
+            $updateVariation->execute([$quantity, (int)$item['variation_id']]);
+        } elseif ($productId > 0 && $quantity > 0) {
             $update->execute([$quantity, $productId]);
         }
     }
@@ -94,14 +97,21 @@ function restoreManualInvoiceStock(PDO $pdo, $invoiceId) {
 
 function deductManualInvoiceStock(PDO $pdo, array $items) {
     $stmt = $pdo->prepare("UPDATE products SET stock_quantity = stock_quantity - ? WHERE id = ? AND stock_quantity >= ?");
+    $variationStmt = $pdo->prepare("UPDATE product_variations SET stock_quantity = stock_quantity - ? WHERE id = ? AND stock_quantity >= ?");
     foreach ($items as $item) {
         $productId = (int)($item['product_id'] ?? 0);
         $quantity = (int)round((float)($item['quantity'] ?? 0));
-        if ($productId <= 0 || $quantity <= 0) {
+        if ($quantity <= 0 || (($item['item_type'] ?? 'product') === 'service')) {
             continue;
         }
-        $stmt->execute([$quantity, $productId, $quantity]);
-        if ($stmt->rowCount() !== 1) {
+        if (!empty($item['variation_id'])) {
+            $variationStmt->execute([$quantity, (int)$item['variation_id'], $quantity]);
+            $deducted = $variationStmt->rowCount() === 1;
+        } else {
+            $stmt->execute([$quantity, $productId, $quantity]);
+            $deducted = $stmt->rowCount() === 1;
+        }
+        if (!$deducted) {
             throw new Exception('Insufficient stock for invoice product.');
         }
     }
@@ -156,12 +166,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_invoice'])) {
         }
 
         foreach ($items as $index => $item) {
+            $itemType = ($item['item_type'] ?? 'product') === 'service' ? 'service' : 'product';
             $productName = trim($item['product_name'] ?? '');
             if ($productName === '') {
                 continue;
             }
 
-            if ((int)($item['product_id'] ?? 0) <= 0) {
+            $productId = (int)($item['product_id'] ?? 0);
+            if ($itemType === 'product' && $productId <= 0) {
                 throw new Exception('Please select a valid product.');
             }
 
@@ -170,9 +182,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_invoice'])) {
                 throw new Exception('HSN must contain numbers only.');
             }
 
-            $gstRate = (int)round((float)($item['gst_rate'] ?? 0));
-            $itemMrp = (int)round((float)($item['item_mrp'] ?? 0));
-            $itemPrice = (int)round((float)($item['item_price'] ?? 0));
+            $gstRate = round((float)($item['gst_rate'] ?? 0), 2);
+            $itemMrp = round((float)($item['item_mrp'] ?? 0), 2);
+            $itemPrice = round((float)($item['item_price'] ?? 0), 2);
 
             if ($itemPrice <= 0) {
                 throw new Exception('Item price must be greater than zero.');
@@ -183,10 +195,33 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_invoice'])) {
                 throw new Exception('Product quantity must be a whole number like 1, 2, 3.');
             }
 
+            $variationId = null;
+            $selectedAttributes = [];
+            if ($itemType === 'product') {
+                $variationData = getProductVariationData($productId);
+                if ($variationData['has_variations'] && empty($item['variation_id'])) {
+                    throw new Exception('Please choose all attribute options for ' . $productName . '.');
+                }
+            }
+            if ($itemType === 'product' && !empty($item['variation_id'])) {
+                $variation = getProductVariationById($productId, (int)$item['variation_id']);
+                if (!$variation) {
+                    throw new Exception('The selected product attribute option is no longer available.');
+                }
+                $variationId = (int)$variation['id'];
+                $selectedAttributes = $variation['attributes'];
+                if (!empty($variation['image_path'])) {
+                    $item['product_image'] = $variation['image_path'];
+                }
+            }
+
             $prepared = calculateManualInvoiceItem([
-                'product_id' => (int)($item['product_id'] ?? 0),
+                'item_type' => $itemType,
+                'product_id' => $productId,
+                'variation_id' => $variationId,
                 'product_name' => sanitizeInput($productName),
                 'product_image' => trim($item['product_image'] ?? ''),
+                'selected_attributes' => json_encode($selectedAttributes, JSON_UNESCAPED_UNICODE),
                 'hsn' => sanitizeInput($hsn),
                 'unit' => sanitizeInput($item['unit'] ?? 'No.'),
                 'gst_rate' => $gstRate,
@@ -309,17 +344,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_invoice'])) {
 
         $itemStmt = $pdo->prepare("
             INSERT INTO manual_invoice_items (
-                invoice_id, product_id, product_name, product_image, hsn, unit, gst_rate,
+                invoice_id, item_type, product_id, variation_id, product_name, selected_attributes, product_image, hsn, unit, gst_rate,
                 item_mrp, item_price, quantity, taxable_value, cgst_amount, sgst_amount,
                 total_price, sort_order, igst_amount
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ");
 
         foreach ($preparedItems as $item) {
             $itemStmt->execute([
                 $invoiceId,
+                $item['item_type'],
                 $item['product_id'] ?: null,
+                $item['variation_id'],
                 $item['product_name'],
+                $item['selected_attributes'],
                 $item['product_image'],
                 $item['hsn'],
                 $item['unit'],
@@ -351,6 +389,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['save_invoice'])) {
 $products = getManualInvoiceProducts($pdo);
 $productPayload = [];
 foreach ($products as $product) {
+    $variationData = getProductVariationData((int)$product['id']);
     $productPayload[] = [
         'id' => (int)$product['id'],
         'name' => cleanProductName($product['name']),
@@ -360,6 +399,8 @@ foreach ($products as $product) {
         'mrp' => (float)($product['mrp'] ?? 0),
         'price' => (float)($product['selling_price'] ?? 0),
         'image' => (string)($product['main_image'] ?? ''),
+        'attributes' => $variationData['attributes'],
+        'variations' => $variationData['variations'],
     ];
 }
 
@@ -409,6 +450,9 @@ $editingItemsPayload = [];
 foreach ($editingItems as $item) {
     $editingItemsPayload[] = [
         'product_id' => (int)($item['product_id'] ?? 0),
+        'item_type' => $item['item_type'] ?? 'product',
+        'variation_id' => (int)($item['variation_id'] ?? 0),
+        'selected_attributes' => json_decode($item['selected_attributes'] ?? '[]', true) ?: [],
         'product_name' => $item['product_name'] ?? '',
         'product_image' => $item['product_image'] ?? '',
         'hsn' => $item['hsn'] ?? '',
@@ -485,6 +529,9 @@ foreach ($editingItems as $item) {
             display: block;
         }
         .manual-invoice-product-row + .manual-invoice-product-row { margin-top: 12px; }
+        .manual-invoice-product-row .attribute-fields { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 12px; }
+        .manual-invoice-product-row .attribute-fields:empty { display: none; }
+        .manual-invoice-product-row .attribute-fields .manual-invoice-field { min-width: 180px; }
         .manual-invoice-image-box {
             width: 100%;
             height: 42px;
@@ -633,10 +680,11 @@ foreach ($editingItems as $item) {
                         </div>
 
                         <div class="d-flex align-items-center justify-content-between mt-4 mb-3">
-                            <h5 class="mb-0">Products</h5>
-                            <button type="button" class="btn btn-outline-primary btn-sm" id="addInvoiceProduct">
-                                <i class="fas fa-plus"></i> Add Product
-                            </button>
+                            <h5 class="mb-0">Products &amp; Services</h5>
+                            <div class="d-flex gap-2">
+                                <button type="button" class="btn btn-outline-primary btn-sm" id="addInvoiceProduct"><i class="fas fa-plus"></i> Add Product</button>
+                                <button type="button" class="btn btn-outline-secondary btn-sm" id="addInvoiceService"><i class="fas fa-plus"></i> Add Service</button>
+                            </div>
                         </div>
                         <div id="invoiceProductRows"></div>
 
@@ -749,7 +797,7 @@ function displayNumber(value) {
     if (!Number.isFinite(number) || number === 0) {
         return '';
     }
-    return String(Math.round(number));
+    return String(Math.round(number * 100) / 100);
 }
 
 function displayQuantity(value) {
@@ -768,17 +816,22 @@ function createProductOptions(selectedId) {
     return html;
 }
 
-function addInvoiceRow(data = {}) {
+function addInvoiceRow(data = {}, forcedType = null) {
     const index = invoiceRowIndex++;
+    const itemType = forcedType || data.item_type || 'product';
+    const isService = itemType === 'service';
     const row = document.createElement('div');
     row.className = 'manual-invoice-product-row';
     row.innerHTML = `
+        <input type="hidden" name="items[${index}][item_type]" class="item-type-field" value="${isService ? 'service' : 'product'}">
         <div class="manual-invoice-field">
-            <label class="form-label">Product</label>
-            <select class="form-select product-select" name="items[${index}][product_id]" required>${createProductOptions(data.product_id)}</select>
-            <input type="hidden" name="items[${index}][product_name]" class="product-name-field">
+            <label class="form-label">${isService ? 'Service' : 'Product'}</label>
+            ${isService
+                ? `<input type="hidden" name="items[${index}][product_id]" value="0"><input type="text" name="items[${index}][product_name]" class="form-control product-name-field" placeholder="Service name" required>`
+                : `<select class="form-select product-select" name="items[${index}][product_id]" required>${createProductOptions(data.product_id)}</select><input type="hidden" name="items[${index}][product_name]" class="product-name-field">`}
             <input type="hidden" name="items[${index}][product_image]" class="product-image-field">
-            <div class="invalid-feedback">Select a product.</div>
+            <input type="hidden" name="items[${index}][variation_id]" class="variation-id-field">
+            <div class="invalid-feedback">${isService ? 'Enter a service name.' : 'Select a product.'}</div>
         </div>
         <div class="manual-invoice-field">
             <label class="form-label">Image</label>
@@ -795,15 +848,15 @@ function addInvoiceRow(data = {}) {
         </div>
         <div class="manual-invoice-field">
             <label class="form-label">GST %</label>
-            <input type="number" step="1" min="0" name="items[${index}][gst_rate]" class="form-control gst-field whole-number-field" placeholder="GST">
+            <input type="number" step="0.01" min="0" name="items[${index}][gst_rate]" class="form-control gst-field" placeholder="GST">
         </div>
         <div class="manual-invoice-field">
             <label class="form-label">Item MRP</label>
-            <input type="number" step="1" min="0" name="items[${index}][item_mrp]" class="form-control mrp-field whole-number-field" placeholder="MRP">
+            <input type="number" step="0.01" min="0" name="items[${index}][item_mrp]" class="form-control mrp-field" placeholder="MRP">
         </div>
         <div class="manual-invoice-field">
             <label class="form-label">Item Price</label>
-            <input type="number" step="1" min="1" name="items[${index}][item_price]" class="form-control price-field whole-number-field" placeholder="Price" required>
+            <input type="number" step="0.01" min="0.01" name="items[${index}][item_price]" class="form-control price-field" placeholder="Price" required>
             <div class="invalid-feedback">Item price is required.</div>
         </div>
         <div class="manual-invoice-field">
@@ -811,6 +864,7 @@ function addInvoiceRow(data = {}) {
             <input type="number" step="1" min="1" name="items[${index}][quantity]" class="form-control qty-field" placeholder="Qty" data-locked="1" required>
             <div class="invalid-feedback">Qty is required.</div>
         </div>
+        <div class="attribute-fields"></div>
         <div class="manual-invoice-field">
             <label class="form-label">&nbsp;</label>
             <button type="button" class="btn btn-outline-danger w-100 remove-row"><i class="fas fa-trash"></i></button>
@@ -839,10 +893,50 @@ function hydrateInvoiceRow(row, data = {}) {
     qtyField.dataset.locked = hasSelectedProduct ? '0' : '1';
     qtyField.value = hasSelectedProduct ? displayQuantity(data.quantity || 1) : '';
     imageBox.innerHTML = imagePath ? `<img src="${uploadBase}${imagePath}" alt="">` : 'No image';
+    if (selectedProduct && row.querySelector('.item-type-field').value !== 'service') {
+        renderInvoiceAttributeFields(row, selectedProduct, data.variation_id, data.selected_attributes);
+        if (data.item_mrp !== undefined) row.querySelector('.mrp-field').value = displayNumber(data.item_mrp);
+        if (data.item_price !== undefined) row.querySelector('.price-field').value = displayNumber(data.item_price);
+    }
+}
+
+function selectedInvoiceVariation(product, selectedValues) {
+    const keys = Object.keys(selectedValues || {});
+    if (!keys.length) return null;
+    return product.variations.find(variation => keys.every(key => String(variation.attribute_value_ids[key]) === String(selectedValues[key])) && Object.keys(variation.attribute_value_ids).length === keys.length) || null;
+}
+
+function renderInvoiceAttributeFields(row, product, selectedVariationId = 0, savedAttributes = []) {
+    const container = row.querySelector('.attribute-fields');
+    if (!product.attributes?.length) { container.innerHTML = ''; return; }
+    let values = {};
+    const savedVariation = product.variations.find(v => v.id === Number(selectedVariationId));
+    (savedVariation?.attributes || savedAttributes || []).forEach(attribute => { values[attribute.attribute_id] = attribute.value_id; });
+    if (!Object.keys(values).length && product.variations.length === 1) values = product.variations[0].attribute_value_ids;
+    container.innerHTML = product.attributes.map(attribute => `<div class="manual-invoice-field"><label class="form-label">Choose ${attribute.name}</label><select class="form-select attribute-select" data-attribute-id="${attribute.id}" required><option value="">Choose ${attribute.name}</option>${attribute.values.map(value => `<option value="${value.id}" ${String(values[attribute.id]) === String(value.id) ? 'selected' : ''}>${value.value}</option>`).join('')}</select><div class="invalid-feedback">Choose ${attribute.name}.</div></div>`).join('');
+    const apply = () => {
+        const choice = {};
+        container.querySelectorAll('.attribute-select').forEach(select => { if (select.value) choice[select.dataset.attributeId] = select.value; });
+        const variation = selectedInvoiceVariation(product, choice);
+        row.querySelector('.variation-id-field').value = variation ? variation.id : '';
+        if (variation) {
+            row.querySelector('.mrp-field').value = displayNumber(variation.mrp);
+            row.querySelector('.price-field').value = displayNumber(variation.selling_price);
+            if (variation.image_path) { row.querySelector('.product-image-field').value = variation.image_path; row.querySelector('.manual-invoice-image-box').innerHTML = `<img src="${uploadBase}${variation.image_path}" alt="">`; }
+        }
+        updateInvoiceTotal();
+    };
+    container.querySelectorAll('.attribute-select').forEach(select => select.addEventListener('change', apply));
+    apply();
 }
 
 function bindInvoiceRow(row) {
     const select = row.querySelector('.product-select');
+    if (!select) {
+        row.querySelectorAll('input').forEach(input => input.addEventListener('input', updateInvoiceTotal));
+        row.querySelector('.remove-row').addEventListener('click', () => { row.remove(); if (!document.querySelector('.manual-invoice-product-row')) addInvoiceRow(); updateInvoiceTotal(); });
+        return;
+    }
     select.addEventListener('change', () => {
         const product = invoiceProducts.find(item => item.id === Number(select.value));
         const imageBox = row.querySelector('.manual-invoice-image-box');
@@ -868,9 +962,11 @@ function bindInvoiceRow(row) {
         row.querySelector('.gst-field').value = displayNumber(product.gst_rate);
         row.querySelector('.mrp-field').value = displayNumber(product.mrp);
         row.querySelector('.price-field').value = displayNumber(product.price);
+        row.querySelector('.variation-id-field').value = '';
         row.querySelector('.qty-field').dataset.locked = '0';
         row.querySelector('.qty-field').value = '1';
         imageBox.innerHTML = product.image ? `<img src="${uploadBase}${product.image}" alt="">` : 'No image';
+        renderInvoiceAttributeFields(row, product);
         updateInvoiceTotal();
     });
 
@@ -880,7 +976,7 @@ function bindInvoiceRow(row) {
             updateInvoiceTotal();
             return;
         }
-        if ((input.classList.contains('qty-field') || input.classList.contains('whole-number-field')) && input.value !== '') {
+        if ((input.classList.contains('qty-field') || input.classList.contains('hsn-field')) && input.value !== '') {
             input.value = input.value.replace(/[^\d]/g, '');
             const minValue = input.classList.contains('gst-field') || input.classList.contains('mrp-field') ? 0 : 1;
             if (Number(input.value) < minValue) {
@@ -912,6 +1008,7 @@ function updateInvoiceTotal() {
 }
 
 document.getElementById('addInvoiceProduct').addEventListener('click', () => addInvoiceRow());
+document.getElementById('addInvoiceService').addEventListener('click', () => addInvoiceRow({}, 'service'));
 
 const manualInvoiceForm = document.getElementById('manualInvoiceForm');
 const invoiceNumberField = manualInvoiceForm.querySelector('.document-number-field');
