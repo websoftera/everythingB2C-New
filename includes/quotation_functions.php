@@ -41,7 +41,10 @@ function ensureQuotationSchema(PDO $pdo) {
                 id INT PRIMARY KEY AUTO_INCREMENT,
                 quotation_id INT NOT NULL,
                 product_id INT NULL,
+                item_type VARCHAR(20) NOT NULL DEFAULT 'product',
+                variation_id INT NULL,
                 product_name VARCHAR(255) NOT NULL,
+                selected_attributes TEXT NULL,
                 product_image VARCHAR(255),
                 hsn VARCHAR(40),
                 unit VARCHAR(30) DEFAULT 'No.',
@@ -60,6 +63,19 @@ function ensureQuotationSchema(PDO $pdo) {
                     FOREIGN KEY (quotation_id) REFERENCES quotations(id) ON DELETE CASCADE
             ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
         ");
+
+        // Upgrade existing quotation item tables too. Duplicate-column errors are
+        // expected once an installation has already received this migration.
+        foreach ([
+            "ALTER TABLE quotation_items ADD COLUMN item_type VARCHAR(20) NOT NULL DEFAULT 'product' AFTER quotation_id",
+            "ALTER TABLE quotation_items ADD COLUMN variation_id INT NULL AFTER product_id",
+            "ALTER TABLE quotation_items ADD COLUMN selected_attributes TEXT NULL AFTER product_name",
+        ] as $sql) {
+            try {
+                $pdo->exec($sql);
+            } catch (PDOException $e) {
+            }
+        }
 
         ensureQuotationPermission($pdo);
     } catch (Exception $e) {
