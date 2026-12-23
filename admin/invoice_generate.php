@@ -532,6 +532,7 @@ foreach ($editingItems as $item) {
         .manual-invoice-product-row .attribute-fields { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 12px; }
         .manual-invoice-product-row .attribute-fields:empty { display: none; }
         .manual-invoice-product-row .attribute-fields .manual-invoice-field { min-width: 180px; }
+        .manual-invoice-product-row .service-name-field { grid-column: span 2; }
         .manual-invoice-image-box {
             width: 100%;
             height: 42px;
@@ -683,7 +684,7 @@ foreach ($editingItems as $item) {
                             <h5 class="mb-0">Products &amp; Services</h5>
                             <div class="d-flex gap-2">
                                 <button type="button" class="btn btn-outline-primary btn-sm" id="addInvoiceProduct"><i class="fas fa-plus"></i> Add Product</button>
-                                <button type="button" class="btn btn-outline-secondary btn-sm" id="addInvoiceService"><i class="fas fa-plus"></i> Add Service</button>
+                                <button type="button" class="btn btn-outline-primary btn-sm" id="addInvoiceService"><i class="fas fa-plus"></i> Other Services</button>
                             </div>
                         </div>
                         <div id="invoiceProductRows"></div>
@@ -824,7 +825,7 @@ function addInvoiceRow(data = {}, forcedType = null) {
     row.className = 'manual-invoice-product-row';
     row.innerHTML = `
         <input type="hidden" name="items[${index}][item_type]" class="item-type-field" value="${isService ? 'service' : 'product'}">
-        <div class="manual-invoice-field">
+        <div class="manual-invoice-field${isService ? ' service-name-field' : ''}">
             <label class="form-label">${isService ? 'Service' : 'Product'}</label>
             ${isService
                 ? `<input type="hidden" name="items[${index}][product_id]" value="0"><input type="text" name="items[${index}][product_name]" class="form-control product-name-field" placeholder="Service name" required>`
@@ -833,10 +834,7 @@ function addInvoiceRow(data = {}, forcedType = null) {
             <input type="hidden" name="items[${index}][variation_id]" class="variation-id-field">
             <div class="invalid-feedback">${isService ? 'Enter a service name.' : 'Select a product.'}</div>
         </div>
-        <div class="manual-invoice-field">
-            <label class="form-label">Image</label>
-            <div class="manual-invoice-image-box">No image</div>
-        </div>
+        ${isService ? '' : `<div class="manual-invoice-field"><label class="form-label">Image</label><div class="manual-invoice-image-box">No image</div></div>`}
         <div class="manual-invoice-field">
             <label class="form-label">HSN</label>
             <input type="text" inputmode="numeric" name="items[${index}][hsn]" class="form-control hsn-field whole-number-field" pattern="[0-9]*">
@@ -892,7 +890,7 @@ function hydrateInvoiceRow(row, data = {}) {
     const qtyField = row.querySelector('.qty-field');
     qtyField.dataset.locked = hasSelectedProduct ? '0' : '1';
     qtyField.value = hasSelectedProduct ? displayQuantity(data.quantity || 1) : '';
-    imageBox.innerHTML = imagePath ? `<img src="${uploadBase}${imagePath}" alt="">` : 'No image';
+    if (imageBox) imageBox.innerHTML = imagePath ? `<img src="${uploadBase}${imagePath}" alt="">` : 'No image';
     if (selectedProduct && row.querySelector('.item-type-field').value !== 'service') {
         renderInvoiceAttributeFields(row, selectedProduct, data.variation_id, data.selected_attributes);
         if (data.item_mrp !== undefined) row.querySelector('.mrp-field').value = displayNumber(data.item_mrp);

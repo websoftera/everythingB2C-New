@@ -450,6 +450,7 @@ foreach ($editingItems as $item) {
         .quotation-product-row .attribute-fields { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 12px; }
         .quotation-product-row .attribute-fields:empty { display: none; }
         .quotation-product-row .attribute-fields .quotation-field { min-width: 180px; }
+        .quotation-product-row .service-name-field { grid-column: span 2; }
         .quotation-image-box {
             width: 100%;
             height: 42px;
@@ -563,7 +564,7 @@ foreach ($editingItems as $item) {
                             <h5 class="mb-0">Products &amp; Services</h5>
                             <div class="d-flex gap-2">
                                 <button type="button" class="btn btn-outline-primary btn-sm" id="addquotationProduct"><i class="fas fa-plus"></i> Add Product</button>
-                                <button type="button" class="btn btn-outline-secondary btn-sm" id="addquotationService"><i class="fas fa-plus"></i> Add Service</button>
+                                <button type="button" class="btn btn-outline-primary btn-sm" id="addquotationService"><i class="fas fa-plus"></i> Other Services</button>
                             </div>
                         </div>
                         <div id="quotationProductRows"></div>
@@ -704,7 +705,7 @@ function addquotationRow(data = {}, forcedType = null) {
     row.className = 'quotation-product-row';
     row.innerHTML = `
         <input type="hidden" name="items[${index}][item_type]" class="item-type-field" value="${isService ? 'service' : 'product'}">
-        <div class="quotation-field">
+        <div class="quotation-field${isService ? ' service-name-field' : ''}">
             <label class="form-label">${isService ? 'Service' : 'Product'}</label>
             ${isService
                 ? `<input type="hidden" name="items[${index}][product_id]" class="product-id-field" value="0"><input type="text" name="items[${index}][product_name]" class="form-control product-name-field" placeholder="Service name" required>`
@@ -713,10 +714,7 @@ function addquotationRow(data = {}, forcedType = null) {
             <input type="hidden" name="items[${index}][variation_id]" class="variation-id-field">
             <div class="invalid-feedback">${isService ? 'Enter a service name.' : 'Select a product.'}</div>
         </div>
-        <div class="quotation-field">
-            <label class="form-label">Image</label>
-            <div class="quotation-image-box">No image</div>
-        </div>
+        ${isService ? '' : `<div class="quotation-field"><label class="form-label">Image</label><div class="quotation-image-box">No image</div></div>`}
         <div class="quotation-field">
             <label class="form-label">HSN</label>
             <input type="text" inputmode="numeric" name="items[${index}][hsn]" class="form-control hsn-field whole-number-field" pattern="[0-9]*">
@@ -772,7 +770,7 @@ function hydratequotationRow(row, data = {}) {
     const qtyField = row.querySelector('.qty-field');
     qtyField.dataset.locked = hasSelectedProduct ? '0' : '1';
     qtyField.value = hasSelectedProduct ? displayQuantity(data.quantity || 1) : '';
-    imageBox.innerHTML = imagePath ? `<img src="${uploadBase}${imagePath}" alt="">` : 'No image';
+    if (imageBox) imageBox.innerHTML = imagePath ? `<img src="${uploadBase}${imagePath}" alt="">` : 'No image';
     if (selectedProduct && !row.querySelector('.item-type-field').value.includes('service')) {
         renderAttributeFields(row, selectedProduct, data.variation_id, data.selected_attributes);
         // A quotation stores the price quoted at that time. Do not replace that
